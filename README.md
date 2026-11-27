@@ -105,3 +105,6 @@ SELECT brin_bins_datetime_value(TIMESTAMPTZ '2026-01-01 00:00:00+00') AS lo,
 Supported operators: `<`, `<=`, `=`, `>=`, `>`.
 Cross-type comparisons within the same operator family (e.g. an `int8` column
 compared with an `int4` constant) are supported.
+
+## Support 
+PostgreSQL 15 and higher version
