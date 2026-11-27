@@ -1,0 +1,5 @@
+# pg_brin_bins extension
+comment = 'BRIN operator class storing a bitmap of the bins in each block range'
+default_version = '1.0'
+module_pathname = '$libdir/pg_brin_bins'
+relocatable = true
