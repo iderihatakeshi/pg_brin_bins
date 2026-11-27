@@ -1,5 +1,14 @@
 /*
  * pg_brin_bins.c
+ *		BRIN operator classes storing a bitmap of value bins
+ *
+ * Copyright (c) 2026, Takeshi Ideriha
+ *
+ * The bins operator classes split the value domain of the indexed column into
+ * BINS_NBINS bins and record, with one bit per bin, which bins contain
+ * at least one value within each block range. This is based on the idea of
+ * column imprints (Sidirourgos and Kersten, "Column Imprints: A Secondary
+ * Index Structure", SIGMOD 2013).
  */
 
 #include "postgres.h"
@@ -23,7 +32,7 @@
 PG_MODULE_MAGIC;
 
 #define BINS_NBINS 64
-#define BINS_NBOUNDS (BINS_NBINS - 1) 
+#define BINS_NBOUNDS (BINS_NBINS - 1)
 #define MIN_BOUNDARY_DEFAULT 0
 #define MAX_BOUNDARY_DEFAULT 0
 
@@ -31,11 +40,11 @@ typedef struct BinsOpaque
 {
 	Oid			cached_subtype;
 	FmgrInfo	strategy_procinfos[BTMaxStrategyNumber];
-	Datum bin_upper_bounds[BINS_NBOUNDS];
+	Datum bin_upper_bounds[BINS_NBOUNDS]; /* upper bound (exclusive) of bins */
 } BinsOpaque;
 
 /*
- * Storage type for BRIN bins reloptions
+ * BRIN bins reloptions
  */
 typedef struct BinsOptions
 {
@@ -47,11 +56,17 @@ typedef struct BinsOptions
 static Datum bins_double_to_datum(Oid typoid, double value);
 static FmgrInfo *bins_get_strategy_procinfo(BrinDesc *bdesc, uint16 attno,
 											  Oid subtype, uint16 strategynum);
-static int bins_get_binno(Datum val, Datum *bin_upper_bounds, 
+static int bins_get_binno(Datum val, Datum *bin_upper_bounds,
 							FmgrInfo *cmpGreaterFn, Oid colloid);
 
 PG_FUNCTION_INFO_V1(brin_bins_opcinfo);
 
+/*
+ * Build BrinOpcInfo
+ * We check reloptions here as well. brin_bins_opcinfo is called at BrinDesc
+ * is build including index creation time.  This would be the suitable time for
+ * option check.
+ */
 Datum
 brin_bins_opcinfo(PG_FUNCTION_ARGS)
 {
@@ -62,7 +77,7 @@ brin_bins_opcinfo(PG_FUNCTION_ARGS)
 	double		width;
 	int			i;
 
-	if (opts->minBoundaryValue == MIN_BOUNDARY_DEFAULT 
+	if (opts->minBoundaryValue == MIN_BOUNDARY_DEFAULT
 			&& opts->maxBoundaryValue == MAX_BOUNDARY_DEFAULT)
 		ereport(ERROR,
 			(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
@@ -87,16 +102,16 @@ brin_bins_opcinfo(PG_FUNCTION_ARGS)
 	result->oi_typcache[0] = lookup_type_cache(INT8OID, 0);
 
 	/*
-	 * Bin 0 holds values below minBoundaryValue, bin 63 values at or above 
-	 * maxBoundaryValue, and the other bins in between [minBoundaryValue, 
+	 * Bin 0 holds values below minBoundaryValue, bin 63 values at or above
+	 * maxBoundaryValue, and the other bins in between [minBoundaryValue,
 	 * maxBoundaryValue) into equal width.
 	 * bin_upper_bounds[i] is the (exclusive) upper bound of bin i.
 	 */
-	width = (opts->maxBoundaryValue - opts->minBoundaryValue) / 
+	width = (opts->maxBoundaryValue - opts->minBoundaryValue) /
 				(BINS_NBOUNDS - 1);
 
 	opaque = (BinsOpaque *)result->oi_opaque;
-	
+
 	/*
 	 * Convert both ends first so that an out-of-range error reports the
 	 * value the user specified.  All the inner boundaries lie between them,
@@ -108,7 +123,7 @@ brin_bins_opcinfo(PG_FUNCTION_ARGS)
 		bins_double_to_datum(typoid, opts->maxBoundaryValue);
 
 	for (i = 1; i < BINS_NBOUNDS - 1; i++)
-		opaque->bin_upper_bounds[i] = 
+		opaque->bin_upper_bounds[i] =
 			bins_double_to_datum(typoid, opts->minBoundaryValue + width * i);
 
 	PG_RETURN_POINTER(result);
@@ -116,6 +131,11 @@ brin_bins_opcinfo(PG_FUNCTION_ARGS)
 
 PG_FUNCTION_INFO_V1(brin_bins_add_value);
 
+/*
+ * Find the bin of the given new value and set the corresponding bit in the
+ * summary bitmap.  If the bit is already set, the summary does not change,
+ * so return false.  Otherwise, update the bitmap and return true.
+ */
 Datum
 brin_bins_add_value(PG_FUNCTION_ARGS)
 {
@@ -131,38 +151,47 @@ brin_bins_add_value(PG_FUNCTION_ARGS)
 	BinsOpaque *opaque;
 	uint64 bitmap;
 	uint64 new_bit;
-	
+
 	Assert(!isnull);
-	
+
 	attno = column->bv_attno;
 	attr = TupleDescAttr(bdesc->bd_tupdesc, attno - 1);
-	
+
 	opaque = (BinsOpaque *) bdesc->bd_info[attno - 1]->oi_opaque;
-	
-	cmpGreaterFn = bins_get_strategy_procinfo(bdesc, attno, attr->atttypid, 
+
+	cmpGreaterFn = bins_get_strategy_procinfo(bdesc, attno, attr->atttypid,
 												BTGreaterStrategyNumber);
-	
+
 	binno = bins_get_binno(newval, opaque->bin_upper_bounds, cmpGreaterFn, colloid);
 	new_bit = UINT64CONST(1) << binno;
-	
+
+	/* If there is no existing index tuple, use a given value as a new tuple */
 	if (column->bv_allnulls)
 	{
 		column->bv_values[0] = Int64GetDatum((int64) new_bit);
 		column->bv_allnulls = false;
-		PG_RETURN_BOOL(true);	
+		PG_RETURN_BOOL(true);
 	}
-	
+
 	bitmap = (uint64) DatumGetInt64(column->bv_values[0]);
-	
+
 	if ((bitmap & new_bit) == new_bit)
 		PG_RETURN_BOOL(false);
-	
+
 	column->bv_values[0] = Int64GetDatum((int64)(bitmap | new_bit));
 	PG_RETURN_BOOL(true);
 }
 
 PG_FUNCTION_INFO_V1(brin_bins_consistent);
 
+/*
+ * Given an index tuple corresponding to a certain page range and a scan key,
+ * return whether the scan key is consistent with the index tuple (bitmap).
+ * Return true if so, false otherwise.
+ *
+ * Each key is converted into a range of bins, and the ranges of all keys are
+ * intersected.
+ */
 Datum
 brin_bins_consistent(PG_FUNCTION_ARGS)
 {
@@ -188,6 +217,10 @@ brin_bins_consistent(PG_FUNCTION_ARGS)
 	attno = column->bv_attno;
 	opaque = (BinsOpaque *) bdesc->bd_info[attno - 1]->oi_opaque;
 
+	/*
+	 * Check all ScanKey and turn the keys information into a bitmap
+	 * representing the conditions
+	 */
 	for (keyno = 0; keyno < nkeys; keyno++)
 	{
 		ScanKey		key = keys[keyno];
@@ -199,10 +232,10 @@ brin_bins_consistent(PG_FUNCTION_ARGS)
 		subtype = key->sk_subtype;
 		value = key->sk_argument;
 
-		cmpGreaterFn = bins_get_strategy_procinfo(bdesc, attno, subtype, 
+		cmpGreaterFn = bins_get_strategy_procinfo(bdesc, attno, subtype,
 													BTGreaterStrategyNumber);
 
-		binno = bins_get_binno(value, opaque->bin_upper_bounds, 
+		binno = bins_get_binno(value, opaque->bin_upper_bounds,
 								cmpGreaterFn, colloid);
 
 		switch (key->sk_strategy)
@@ -224,20 +257,24 @@ brin_bins_consistent(PG_FUNCTION_ARGS)
 				/* shouldn't happen */
 				elog(ERROR, "invalid strategy number %d", key->sk_strategy);
 				break;
-		}		
+		}
 	}
-	
+
+	/*
+	 * If the conditions are contradictory, no heap tuples should be returned.
+	 */
 	if (low_binno > high_binno)
 		PG_RETURN_BOOL(false);
 
 	bit_width = high_binno - low_binno + 1;
+
 	if (bit_width == BINS_NBINS)
 		scan_bitmap = ~UINT64CONST(0);
 	else
 		scan_bitmap = ((UINT64CONST(1) << bit_width) - 1 ) << low_binno;
-	
+
 	bitmap = (uint64) DatumGetInt64(column->bv_values[0]);
-	
+
 	if ((scan_bitmap & bitmap) != 0)
 		PG_RETURN_BOOL(true);
 
@@ -247,20 +284,22 @@ brin_bins_consistent(PG_FUNCTION_ARGS)
 PG_FUNCTION_INFO_V1(brin_bins_union);
 
 /*
- * 
+ * Given two BrinValues, update the first of them as a union of the summary
+ * values contained in both.  The second one is untouched.
+ *
  * Note: BRIN doc says union API should return bool but the caller does not care
- * the return value and all the other union functions of core BRIN operator 
- * calss return void. 
+ * the return value and all the other union functions of core BRIN operator
+ * class return void.
  */
 Datum
 brin_bins_union(PG_FUNCTION_ARGS)
 {
-	/* we don't use 1st arguement (BrinDesc *) */
+	/* we don't use 1st argument (BrinDesc *) */
 	BrinValues *col_a = (BrinValues *) PG_GETARG_POINTER(1);
 	BrinValues *col_b = (BrinValues *) PG_GETARG_POINTER(2);
 	uint64		bitmap_a;
 	uint64		bitmap_b;
-	
+
 	Assert(col_a->bv_attno == col_b->bv_attno);
 	Assert(!col_a->bv_allnulls && !col_b->bv_allnulls);
 
@@ -385,26 +424,26 @@ out_of_range:
 }
 
 /*
- * Return bin number corresponding to the the heap column value.
+ * Return bin number corresponding to the heap column value.
  */
-static int 
+static int
 bins_get_binno(Datum val, Datum* bin_upper_bounds, FmgrInfo *cmpGreaterFn, Oid colloid)
 {
 	int low = 0;
 	int high = BINS_NBOUNDS;
 	int mid;
 	Datum compar;
-	
+
 	while (low < high)
 	{
 		mid = (low + high)/2;
 		compar = FunctionCall2Coll(cmpGreaterFn, colloid, bin_upper_bounds[mid], val);
-	
+
 		if (DatumGetBool(compar))
 			high = mid;
 		else
 			low = mid +1;
-	}	
+	}
 	return low;
 }
 
