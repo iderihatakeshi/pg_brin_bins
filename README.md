@@ -23,13 +23,14 @@ See https://www.postgresql.org/docs/devel/brin.html for BRIN itself.
 ## Installation
 Simply run `make` at the top of the source tree, then make install as an appropriate user. The `PATH` environment variable should be set properly to point to a PostgreSQL set of binaries:
 
-```
+```sh
 $ make
 $ su
 $ make install
 ```
 
 Connect to the database where you want to install pg_brin_bins and run `CREATE EXTENSION`:
+
 ```sql
 CREATE EXTENSION pg_brin_bins;
 ```
