@@ -106,5 +106,5 @@ Supported operators: `<`, `<=`, `=`, `>=`, `>`.
 Cross-type comparisons within the same operator family (e.g. an `int8` column
 compared with an `int4` constant) are supported.
 
-## Support 
+## Support version
 PostgreSQL 15 and higher version
