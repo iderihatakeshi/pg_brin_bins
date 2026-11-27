@@ -108,3 +108,9 @@ compared with an `int4` constant) are supported.
 
 ## Support version
 PostgreSQL 15 and higher version
+
+## Limitation (future TODO)
+- The size of the bin is fixed (64)
+- supported data types are:
+  int2 (smallint), int4 (int), int8 (bigint), float4 (real), float8 (double precision), date, timestamp, timestamp with timezone
+- Only equal-width bins are supported
