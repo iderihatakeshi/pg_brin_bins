@@ -1,0 +1,29 @@
+{
+   "name": "pg_brin_bins",
+   "abstract": "BRIN operator classes storing a bitmap of value bins",
+   "version": "1.0.0",
+   "maintainer": "Takeshi Ideriha <iderihatakeshi@gmail.com>",
+   "license": "postgresql",
+   "provides": {
+      "pg_brin_bins": {
+         "abstract": "BRIN operator classes storing a bitmap of value bins",
+         "file": "pg_brin_bins--1.0.sql",
+         "docfile": "README.md",
+         "version": "1.0.0"
+      }
+   },
+   "resources": {
+      "repository": {
+         "url": "https://github.com/iderihatakeshi/pg_brin_bins.git",
+         "web": "https://github.com/iderihatakeshi/pg_brin_bins",
+         "type": "git"
+      },
+      "bugtracker": {
+         "web": "https://github.com/iderihatakeshi/pg_brin_bins/issues"
+      }
+   },
+   "meta-spec": {
+      "version": "1.0.0",
+      "url": "https://pgxn.org/meta/spec.txt"
+   }
+}
