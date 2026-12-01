@@ -12,6 +12,11 @@
          "version": "1.0.0"
       }
    },
+      "tags": [
+      "brin",
+      "index",
+      "bitmap"
+   ],
    "resources": {
       "repository": {
          "url": "https://github.com/iderihatakeshi/pg_brin_bins.git",
